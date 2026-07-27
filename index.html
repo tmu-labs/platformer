@@ -1,17 +1,14 @@
 <!--
-  PLATFORMER - STEP 8  (Amiga 500 look + music)
-  Upgrades over step 7:
-  GRAPHICS
-   - gradient "copper" sky, a sun, drifting clouds
-   - two parallax hill layers that scroll slower than the world (depth)
-   - shaded, textured dirt-and-grass tiles instead of flat blocks
-   - a more detailed, multi-shade player sprite
-   - spinning animated coins and wobbling shaded enemies
-  SOUND
-   - a looping early-90s chiptune: bass, fast arpeggio, lead melody, drums,
-     all generated live with the Web Audio API (no sound files)
-
-  Controls: SPACE start/jump. Arrows or A/D move. Stomp from above. M mutes music.
+  PIXEL QUEST  (Amiga-look platformer)
+  Adds two things over the previous version:
+   1. SECRET CAVE easter egg. Fall through the LAST pit of level 1 the first
+      time and you drop into a hidden underground bonus room full of coins.
+      Reach the glowing portal to return, dropping from the sky just past the
+      pit. Fall in that pit a SECOND time and it costs you a life as normal.
+   2. TWO LEVELS. Clearing a level no longer restarts it; a new level begins.
+      After the final level you get the You Win / play again screen.
+  Controls: SPACE start / jump. Arrows or A/D move. Stomp critters.
+            M mutes music, F mutes sound FX.
 -->
 <style>
   body {
@@ -58,37 +55,94 @@
   const overlay = document.getElementById("overlay");
   const WIDTH = 320, HEIGHT = 200, TILE = 20;
 
-  // ---- LEVEL ----------------------------------------------------------
-  const MAP = [
-    "........................................",
-    "........................................",
-    "........................................",
-    "........................................",
-    "........................................",
-    "........................................",
-    "...................................#....",
-    "..................................#.....",
-    "..................##.............#......",
-    "############..############..############"
+  function makeCoinsFrom(cells)  { return cells.map(([c,r],i) => ({ x:c*TILE+7, y:r*TILE+7, w:6, h:6, taken:false, phase:i })); }
+  function makeEnemiesFrom(cols) { return cols.map(c => ({ x:c*TILE, y:9*TILE-10, w:12, h:10, vx:0.5, alive:true })); }
+
+  // ---- MAIN LEVELS ----------------------------------------------------
+  const LEVELS = [
+    { // Level 1: has the secret pit
+      map: [
+        "........................................",
+        "........................................",
+        "........................................",
+        "........................................",
+        "........................................",
+        "........................................",
+        "...................................#....",
+        "..................................#.....",
+        "..................##.............#......",
+        "############..############..############"
+      ],
+      coinCells: [[4,8],[9,8],[16,8],[18,7],[23,8],[31,8],[35,5],[38,8]],
+      enemyCols: [5, 22, 30],
+      spawn: { x:30, y:140 },
+      secretPitCols: [26, 27]   // the last pit; falling here the 1st time = secret
+    },
+    { // Level 2: bigger, three pits, staircases
+      map: [
+        "................................................",
+        "................................................",
+        "................................................",
+        "................................................",
+        "................................................",
+        "................................................",
+        ".......#.................................#......",
+        "......#.................................#.......",
+        ".....#.........##...........#..........#........",
+        "##########..##########..##########..############"
+      ],
+      coinCells: [[3,8],[7,4],[13,8],[15,7],[19,8],[22,7],[26,8],[28,7],[31,8],[34,7],[41,4],[45,8]],
+      enemyCols: [17, 30, 44],
+      spawn: { x:30, y:140 },
+      secretPitCols: null
+    }
   ];
-  const LEVEL_WIDTH = MAP[0].length * TILE;
+
+  // ---- SECRET UNDERGROUND CAVE ---------------------------------------
+  const SECRET = {
+    map: [
+      "##############################",
+      "#............................#",
+      "#............................#",
+      "#............................#",
+      "#............................#",
+      "#.................#..........#",
+      "#....#...........#...........#",
+      "#...#...........#............#",
+      "#..#......###..#......##.....#",
+      "##############################"
+    ],
+    coinCells: [
+      [3,7],[4,6],[5,5],[5,4],
+      [10,7],[11,7],[12,7],
+      [15,7],[16,6],[17,5],[18,4],
+      [22,7],[23,7],
+      [7,8],[8,8],[13,8],[20,8],[25,8]
+    ],
+    spawn: { x:30, y:24 },
+    exit: { x:26*TILE, y:6*TILE, w:2*TILE, h:3*TILE }
+  };
+
+  // ---- ACTIVE WORLD (points at whichever map is in play) -------------
+  let levelIndex = 0, inSecret = false, secretUsed = false, returnPos = { x:0 };
+  let mainCoins   = makeCoinsFrom(LEVELS[0].coinCells);
+  let mainEnemies = makeEnemiesFrom(LEVELS[0].enemyCols);
+  let secretCoins = [];
+  let coins   = mainCoins;
+  let enemies = mainEnemies;
+  let activeMap   = LEVELS[0].map;
+  let activeWidth = activeMap[0].length * TILE;
+  let activeTheme = "grass";
+
   function isSolid(col, row) {
     if (row < 0) return false;
-    if (row >= MAP.length) return false;
-    const line = MAP[row];
+    if (row >= activeMap.length) return false;
+    const line = activeMap[row];
     if (col < 0 || col >= line.length) return true;
     return line[col] === "#";
   }
 
-  // ---- COINS / ENEMIES ------------------------------------------------
-  const COIN_CELLS = [[4,8],[9,8],[16,8],[18,7],[23,8],[31,8],[35,5],[38,8]];
-  const ENEMY_COLS = [5, 22, 30];
-  const makeCoins   = () => COIN_CELLS.map(([c,r],i) => ({ x:c*TILE+7, y:r*TILE+7, w:6, h:6, taken:false, phase:i }));
-  const makeEnemies = () => ENEMY_COLS.map(c => ({ x:c*TILE, y:9*TILE-10, w:12, h:10, vx:0.5, alive:true }));
-  let coins = makeCoins();
-  let enemies = makeEnemies();
-
-  // ---- PLAYER SPRITE (more shades = Amiga, not C64) ------------------
+  // ---- PLAYER SPRITE --------------------------------------------------
   const PALETTE = {
     k:"#1c140c", R:"#d83828", d:"#9e2417", l:"#f2664a",
     s:"#f2c79a", o:"#c8946a", w:"#ffffff",
@@ -107,25 +161,22 @@
     "..kBBBBBbk..","..kbBBBBbk..","..kBB..BBk..","..knn..nnk.."
   ];
 
-  const SPAWN = { x:30, y:140 };
-  const player = { x:SPAWN.x, y:SPAWN.y, w:12, h:16, vx:0, vy:0, onGround:false, facing:1, animTimer:0, walkFrame:0 };
+  const player = { x:30, y:140, w:12, h:16, vx:0, vy:0, onGround:false, facing:1, animTimer:0, walkFrame:0 };
   let score = 0;
   const camera = { x: 0 };
   const MOVE_SPEED = 1.6, JUMP_POWER = 5.5, GRAVITY = 0.3;
-  let gameState = "title";
+  let gameState = "title";                 // title | playing | levelclear | won
   let musicEnabled = true, sfxEnabled = true;
-  let tick = 0; // global animation counter
+  let tick = 0;
 
   // ====================================================================
-  //  SOUND  (Web Audio API)
+  //  SOUND
   // ====================================================================
   let audioCtx = null, musicGain = null, noiseBuf = null;
   function ensureAudio() {
     if (!audioCtx) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      musicGain = audioCtx.createGain();
-      musicGain.gain.value = 0.5;
-      musicGain.connect(audioCtx.destination);
+      musicGain = audioCtx.createGain(); musicGain.gain.value = 0.5; musicGain.connect(audioCtx.destination);
       const len = Math.floor(audioCtx.sampleRate * 0.3);
       noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
       const data = noiseBuf.getChannelData(0);
@@ -133,11 +184,7 @@
     }
     if (audioCtx.state === "suspended") audioCtx.resume();
   }
-
-  // convert a MIDI note number to a frequency in Hz
   const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
-
-  // one short tone with a quick fade, the basic building block
   function tone(freq, time, dur, type, vol, dest) {
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, time);
@@ -149,117 +196,74 @@
   }
   function kick(time) {
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-    o.type = "sine";
-    o.frequency.setValueAtTime(150, time);
-    o.frequency.exponentialRampToValueAtTime(45, time + 0.12);
-    g.gain.setValueAtTime(0.18, time);
-    g.gain.exponentialRampToValueAtTime(0.001, time + 0.14);
+    o.type = "sine"; o.frequency.setValueAtTime(150, time); o.frequency.exponentialRampToValueAtTime(45, time + 0.12);
+    g.gain.setValueAtTime(0.18, time); g.gain.exponentialRampToValueAtTime(0.001, time + 0.14);
     o.connect(g); g.connect(musicGain); o.start(time); o.stop(time + 0.16);
   }
   function noise(time, dur, vol, hp) {
     const s = audioCtx.createBufferSource(); s.buffer = noiseBuf;
     const f = audioCtx.createBiquadFilter(); f.type = "highpass"; f.frequency.value = hp;
-    const g = audioCtx.createGain();
-    g.gain.setValueAtTime(vol, time);
-    g.gain.exponentialRampToValueAtTime(0.001, time + dur);
-    s.connect(f); f.connect(g); g.connect(musicGain);
-    s.start(time); s.stop(time + dur + 0.02);
+    const g = audioCtx.createGain(); g.gain.setValueAtTime(vol, time); g.gain.exponentialRampToValueAtTime(0.001, time + dur);
+    s.connect(f); f.connect(g); g.connect(musicGain); s.start(time); s.stop(time + dur + 0.02);
   }
-
-  // --- the song: 4 bars of chords looping, C major (Am F C G) ---
   const BARS = [
-    { bass: 45, arp: [57, 60, 64] }, // Am
-    { bass: 41, arp: [53, 57, 60] }, // F
-    { bass: 48, arp: [60, 64, 67] }, // C
-    { bass: 43, arp: [55, 59, 62] }  // G
+    { bass: 45, arp: [57, 60, 64] }, { bass: 41, arp: [53, 57, 60] },
+    { bass: 48, arp: [60, 64, 67] }, { bass: 43, arp: [55, 59, 62] }
   ];
-  // lead melody as events: t = which 16th step, n = note, l = length in steps
   const LEAD = [
     {t:0,n:69,l:2},{t:2,n:72,l:2},{t:4,n:71,l:2},{t:6,n:69,l:2},{t:8,n:64,l:4},{t:12,n:67,l:4},
     {t:16,n:69,l:2},{t:18,n:72,l:2},{t:20,n:74,l:4},{t:24,n:72,l:4},{t:28,n:69,l:4},
     {t:32,n:67,l:2},{t:34,n:69,l:2},{t:36,n:67,l:2},{t:38,n:64,l:2},{t:40,n:60,l:4},{t:44,n:64,l:4},
     {t:48,n:62,l:2},{t:50,n:67,l:2},{t:52,n:71,l:2},{t:54,n:74,l:2},{t:56,n:67,l:8}
   ];
-  const STEP_DUR = 0.1171875; // 16th note at 128 BPM
-  const TOTAL_STEPS = 64;
-
+  const STEP_DUR = 0.1171875, TOTAL_STEPS = 64;
   function scheduleStep(step, time) {
-    const bar = BARS[Math.floor(step / 16) % 4];
-    const local = step % 16;
-    // bass: root on each quarter, an octave-up blip on the off-beat
+    const bar = BARS[Math.floor(step / 16) % 4], local = step % 16;
     if (local % 4 === 0) tone(mtof(bar.bass), time, 0.22, "square", 0.06);
     else if (local % 4 === 2) tone(mtof(bar.bass + 12), time, 0.10, "square", 0.03);
-    // arpeggio: a fast chord shimmer, the Amiga signature
     tone(mtof(bar.arp[step % 3]), time, 0.085, "square", 0.022);
-    // lead
     for (const ev of LEAD) if (ev.t === step) tone(mtof(ev.n), time, ev.l * STEP_DUR * 0.95, "sawtooth", 0.05);
-    // drums
     if (step % 4 === 0) kick(time);
     if (step % 16 === 8) { noise(time, 0.12, 0.07, 1500); tone(180, time, 0.10, "triangle", 0.05); }
     if (step % 2 === 0) noise(time, 0.03, 0.04, 7000);
   }
-
   let musicOn = false, nextNoteTime = 0, curStep = 0, musicTimer = null;
   function startMusic() {
     if (!audioCtx || !musicEnabled) return;
-    stopMusic();
-    musicOn = true; curStep = 0; nextNoteTime = audioCtx.currentTime + 0.08;
-    scheduleLoop();
+    stopMusic(); musicOn = true; curStep = 0; nextNoteTime = audioCtx.currentTime + 0.08; scheduleLoop();
   }
   function stopMusic() { musicOn = false; if (musicTimer) clearTimeout(musicTimer); }
   function scheduleLoop() {
     if (!musicOn) return;
     while (nextNoteTime < audioCtx.currentTime + 0.12) {
-      scheduleStep(curStep, nextNoteTime);
-      nextNoteTime += STEP_DUR;
-      curStep = (curStep + 1) % TOTAL_STEPS;
+      scheduleStep(curStep, nextNoteTime); nextNoteTime += STEP_DUR; curStep = (curStep + 1) % TOTAL_STEPS;
     }
     musicTimer = setTimeout(scheduleLoop, 30);
   }
 
-  // gameplay sound effects, silenced when Sound FX is toggled off
-  function gsfx(f, dur, type = "square", vol = 0.05) {
-    if (!sfxEnabled || !audioCtx) return;
-    tone(f, audioCtx.currentTime, dur, type, vol, audioCtx.destination);
-  }
+  // gameplay SFX (silenced when Sound FX is off)
+  function gsfx(f, dur, type = "square", vol = 0.05) { if (!sfxEnabled || !audioCtx) return; tone(f, audioCtx.currentTime, dur, type, vol, audioCtx.destination); }
   const sndJump  = () => gsfx(660, 0.10);
   const sndCoin  = () => { gsfx(988, 0.06); setTimeout(() => gsfx(1319, 0.09), 55); };
   const sndStomp = () => gsfx(130, 0.14, "square", 0.07);
   const sndHurt  = () => { gsfx(200, 0.18, "sawtooth", 0.06); setTimeout(() => gsfx(120, 0.22, "sawtooth", 0.06), 90); };
   const sndWin   = () => [523,659,784,1047,1319].forEach((f,i) => setTimeout(() => gsfx(f, 0.2, "square", 0.06), i*130));
-
-  // a bright confirmation "ding" played whenever a toggle is switched ON
-  function sndDing() {
-    if (!audioCtx) return;
-    const t = audioCtx.currentTime;
-    tone(1568, t, 0.10, "square", 0.06, audioCtx.destination);
-    tone(2093, t + 0.09, 0.16, "square", 0.05, audioCtx.destination);
+  function sndWarp(up) {
+    if (!sfxEnabled || !audioCtx) return;
+    const seq = up ? [330,440,660,880] : [880,660,440,330];
+    seq.forEach((f,i) => tone(f, audioCtx.currentTime + i*0.06, 0.12, "square", 0.05, audioCtx.destination));
   }
-  // a short four-note bar that previews the music when it's switched on
-  function playMusicBar() {
-    if (!audioCtx) return;
-    const q = STEP_DUR * 4; // one quarter note at the song tempo
-    [60, 64, 67, 72].forEach((n, i) => tone(mtof(n), audioCtx.currentTime + 0.12 + i*q, q*0.95, "square", 0.06, musicGain));
-  }
+  function sndDing() { if (!audioCtx) return; const t = audioCtx.currentTime; tone(1568, t, 0.10, "square", 0.06, audioCtx.destination); tone(2093, t + 0.09, 0.16, "square", 0.05, audioCtx.destination); }
+  function playMusicBar() { if (!audioCtx) return; const q = STEP_DUR * 4; [60,64,67,72].forEach((n,i) => tone(mtof(n), audioCtx.currentTime + 0.12 + i*q, q*0.95, "square", 0.06, musicGain)); }
 
   // ---- TOGGLES --------------------------------------------------------
   function toggleMusic() {
-    ensureAudio();
-    musicEnabled = !musicEnabled;
-    if (musicEnabled) {
-      sndDing();
-      if (gameState === "playing") startMusic(); else playMusicBar();
-    } else {
-      stopMusic();
-    }
+    ensureAudio(); musicEnabled = !musicEnabled;
+    if (musicEnabled) { sndDing(); if (gameState === "playing") startMusic(); else playMusicBar(); }
+    else stopMusic();
     updateToggleLabels();
   }
-  function toggleSfx() {
-    ensureAudio();
-    sfxEnabled = !sfxEnabled;
-    if (sfxEnabled) sndDing();
-    updateToggleLabels();
-  }
+  function toggleSfx() { ensureAudio(); sfxEnabled = !sfxEnabled; if (sfxEnabled) sndDing(); updateToggleLabels(); }
   function updateToggleLabels() {
     const bm = document.getElementById("btnMusic"), bs = document.getElementById("btnSfx");
     if (bm) { bm.textContent = "Music: " + (musicEnabled ? "ON" : "OFF"); bm.className = "toggle " + (musicEnabled ? "on" : "off"); }
@@ -270,18 +274,59 @@
   const keys = {};
   window.addEventListener("keydown", (e) => {
     if (e.key === " ") e.preventDefault();
-    keys[e.key] = true;
-    ensureAudio();
+    keys[e.key] = true; ensureAudio();
     if (e.key === "m" || e.key === "M") toggleMusic();
     if (e.key === "f" || e.key === "F") toggleSfx();
-    if ((e.key === " " || e.key === "Enter") && (gameState === "title" || gameState === "won")) startGame();
+    if (e.key === " " || e.key === "Enter") {
+      if (gameState === "title") startGame();
+      else if (gameState === "levelclear") nextLevel();
+      else if (gameState === "won") startGame();
+    }
   });
   window.addEventListener("keyup", (e) => { keys[e.key] = false; });
 
-  function overlaps(a, b) {
-    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  function overlaps(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
+  function respawn() { const s = LEVELS[levelIndex].spawn; player.x = s.x; player.y = s.y; player.vx = 0; player.vy = 0; sndHurt(); }
+
+  // ---- LEVEL / STATE FLOW --------------------------------------------
+  function loadLevel(i) {
+    levelIndex = i;
+    const lvl = LEVELS[i];
+    activeMap = lvl.map; activeWidth = activeMap[0].length * TILE; activeTheme = "grass";
+    mainCoins = makeCoinsFrom(lvl.coinCells); mainEnemies = makeEnemiesFrom(lvl.enemyCols);
+    coins = mainCoins; enemies = mainEnemies;
+    inSecret = false; secretUsed = false;
+    player.x = lvl.spawn.x; player.y = lvl.spawn.y; player.vx = 0; player.vy = 0;
+    player.facing = 1; player.walkFrame = 0; player.animTimer = 0;
+    camera.x = 0;
   }
-  function respawn() { player.x = SPAWN.x; player.y = SPAWN.y; player.vx = 0; player.vy = 0; sndHurt(); }
+  function startGame() {
+    score = 0; loadLevel(0);
+    for (const k in keys) keys[k] = false;
+    overlay.style.display = "none"; gameState = "playing"; startMusic(); canvas.focus();
+  }
+  function nextLevel() {
+    loadLevel(levelIndex + 1);
+    for (const k in keys) keys[k] = false;
+    overlay.style.display = "none"; gameState = "playing"; startMusic(); canvas.focus();
+  }
+  function enterSecret() {
+    inSecret = true; secretUsed = true;
+    const pits = LEVELS[levelIndex].secretPitCols;
+    returnPos = { x: (pits[pits.length - 1] + 1) * TILE };
+    activeMap = SECRET.map; activeWidth = SECRET.map[0].length * TILE; activeTheme = "cave";
+    secretCoins = makeCoinsFrom(SECRET.coinCells); coins = secretCoins; enemies = [];
+    player.x = SECRET.spawn.x; player.y = SECRET.spawn.y; player.vx = 0; player.vy = 0;
+    camera.x = 0; sndWarp(false);
+  }
+  function exitSecret() {
+    inSecret = false; activeTheme = "grass";
+    activeMap = LEVELS[levelIndex].map; activeWidth = activeMap[0].length * TILE;
+    coins = mainCoins; enemies = mainEnemies;
+    player.x = returnPos.x; player.y = -24; player.vx = 0; player.vy = 0;   // drop from the sky
+    camera.x = Math.max(0, Math.min(player.x + player.w/2 - WIDTH/2, activeWidth - WIDTH));
+    sndWarp(true);
+  }
 
   function showTitle() {
     overlay.style.display = "flex";
@@ -294,20 +339,13 @@
     document.getElementById("btnSfx").addEventListener("click", toggleSfx);
     updateToggleLabels();
   }
+  function showLevelClear() {
+    overlay.style.display = "flex";
+    overlay.innerHTML = "<h2>LEVEL CLEAR</h2><p>Level " + (levelIndex+1) + " complete. Coins so far: " + score + "</p><p class='big'>Press SPACE for the next level</p>";
+  }
   function showWin() {
     overlay.style.display = "flex";
-    overlay.innerHTML = "<h2>YOU WIN</h2><p>All " + coins.length + " coins collected.</p><p class='big'>Press SPACE to play again</p>";
-  }
-  function startGame() {
-    coins = makeCoins(); enemies = makeEnemies(); score = 0;
-    player.x = SPAWN.x; player.y = SPAWN.y; player.vx = 0; player.vy = 0;
-    player.facing = 1; player.walkFrame = 0; player.animTimer = 0;
-    camera.x = 0;
-    for (const k in keys) keys[k] = false;
-    overlay.style.display = "none";
-    gameState = "playing";
-    startMusic();
-    canvas.focus();
+    overlay.innerHTML = "<h2>YOU WIN</h2><p>All levels complete! Coins: " + score + "</p><p class='big'>Press SPACE to play again</p>";
   }
 
   // ---- LOOP -----------------------------------------------------------
@@ -327,33 +365,43 @@
     // horizontal
     player.x += player.vx;
     const tRow = Math.floor(player.y / TILE), bRow = Math.floor((player.y + player.h - 1) / TILE);
-    if (player.vx > 0) {
-      const col = Math.floor((player.x + player.w - 1) / TILE);
-      for (let r = tRow; r <= bRow; r++) if (isSolid(col, r)) { player.x = col*TILE - player.w; player.vx = 0; break; }
-    } else if (player.vx < 0) {
-      const col = Math.floor(player.x / TILE);
-      for (let r = tRow; r <= bRow; r++) if (isSolid(col, r)) { player.x = (col+1)*TILE; player.vx = 0; break; }
-    }
+    if (player.vx > 0) { const col = Math.floor((player.x + player.w - 1) / TILE); for (let r = tRow; r <= bRow; r++) if (isSolid(col, r)) { player.x = col*TILE - player.w; player.vx = 0; break; } }
+    else if (player.vx < 0) { const col = Math.floor(player.x / TILE); for (let r = tRow; r <= bRow; r++) if (isSolid(col, r)) { player.x = (col+1)*TILE; player.vx = 0; break; } }
     // vertical (feet-line probe = no jitter)
     player.y += player.vy; player.onGround = false;
     const lCol = Math.floor(player.x / TILE), rCol = Math.floor((player.x + player.w - 1) / TILE);
-    if (player.vy > 0) {
-      const row = Math.floor((player.y + player.h) / TILE);
-      for (let c = lCol; c <= rCol; c++) if (isSolid(c, row)) { player.y = row*TILE - player.h; player.vy = 0; player.onGround = true; break; }
-    } else if (player.vy < 0) {
-      const row = Math.floor(player.y / TILE);
-      for (let c = lCol; c <= rCol; c++) if (isSolid(c, row)) { player.y = (row+1)*TILE; player.vy = 0; break; }
+    if (player.vy > 0) { const row = Math.floor((player.y + player.h) / TILE); for (let c = lCol; c <= rCol; c++) if (isSolid(c, row)) { player.y = row*TILE - player.h; player.vy = 0; player.onGround = true; break; } }
+    else if (player.vy < 0) { const row = Math.floor(player.y / TILE); for (let c = lCol; c <= rCol; c++) if (isSolid(c, row)) { player.y = (row+1)*TILE; player.vy = 0; break; } }
+
+    // fell out of the world
+    if (player.y > HEIGHT + 40) {
+      if (inSecret) { player.x = SECRET.spawn.x; player.y = SECRET.spawn.y; player.vx = 0; player.vy = 0; }
+      else {
+        const lvl = LEVELS[levelIndex];
+        const fcol = Math.floor((player.x + player.w/2) / TILE);
+        if (lvl.secretPitCols && lvl.secretPitCols.indexOf(fcol) !== -1 && !secretUsed) enterSecret();
+        else respawn();
+      }
     }
-    if (player.y > HEIGHT + 40) respawn();
 
+    // coins
     for (const coin of coins) if (!coin.taken && overlaps(player, coin)) { coin.taken = true; score++; sndCoin(); }
-    if (score >= coins.length) { gameState = "won"; showWin(); stopMusic(); sndWin(); return; }
 
+    // reach the portal to leave the secret cave
+    if (inSecret && overlaps(player, SECRET.exit)) { exitSecret(); }
+
+    // level cleared? (only counts main-level coins)
+    if (!inSecret && mainCoins.every(c => c.taken)) {
+      if (levelIndex < LEVELS.length - 1) { gameState = "levelclear"; showLevelClear(); }
+      else { gameState = "won"; showWin(); }
+      stopMusic(); sndWin(); return;
+    }
+
+    // enemies
     for (const e of enemies) {
       if (!e.alive) continue;
       e.x += e.vx;
-      const aheadX = e.vx > 0 ? e.x + e.w : e.x - 1;
-      const aheadCol = Math.floor(aheadX / TILE);
+      const aheadX = e.vx > 0 ? e.x + e.w : e.x - 1, aheadCol = Math.floor(aheadX / TILE);
       if (isSolid(aheadCol, Math.floor((e.y + e.h/2)/TILE)) || !isSolid(aheadCol, Math.floor((e.y + e.h)/TILE))) e.vx = -e.vx;
       if (overlaps(player, e)) {
         if (player.vy > 0 && (player.y + player.h - e.y) <= 8) { e.alive = false; player.vy = -JUMP_POWER * 0.7; sndStomp(); }
@@ -361,72 +409,73 @@
       }
     }
 
+    // camera
     camera.x = player.x + player.w/2 - WIDTH/2;
     if (camera.x < 0) camera.x = 0;
-    const maxCam = LEVEL_WIDTH - WIDTH;
+    const maxCam = activeWidth - WIDTH;
     if (camera.x > maxCam) camera.x = maxCam;
 
-    if (player.onGround && player.vx !== 0) {
-      player.animTimer++;
-      if (player.animTimer >= 8) { player.animTimer = 0; player.walkFrame = 1 - player.walkFrame; }
-    } else { player.walkFrame = 0; player.animTimer = 0; }
+    // animation
+    if (player.onGround && player.vx !== 0) { player.animTimer++; if (player.animTimer >= 8) { player.animTimer = 0; player.walkFrame = 1 - player.walkFrame; } }
+    else { player.walkFrame = 0; player.animTimer = 0; }
   }
 
   // ---- DRAWING --------------------------------------------------------
   const skyGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
-  skyGrad.addColorStop(0,   "#1d3a8a");
-  skyGrad.addColorStop(0.5, "#3f78c8");
-  skyGrad.addColorStop(0.8, "#87bce6");
-  skyGrad.addColorStop(1,   "#bfe2f2");
+  skyGrad.addColorStop(0, "#1d3a8a"); skyGrad.addColorStop(0.5, "#3f78c8"); skyGrad.addColorStop(0.8, "#87bce6"); skyGrad.addColorStop(1, "#bfe2f2");
+  const caveGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+  caveGrad.addColorStop(0, "#0b0a1c"); caveGrad.addColorStop(0.55, "#161334"); caveGrad.addColorStop(1, "#241a40");
 
   function drawSun() {
-    ctx.save();
-    ctx.globalAlpha = 0.25; ctx.fillStyle = "#fff4c4";
-    ctx.beginPath(); ctx.arc(255, 42, 22, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1; ctx.fillStyle = "#fff2b0";
-    ctx.beginPath(); ctx.arc(255, 42, 14, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
+    ctx.save(); ctx.globalAlpha = 0.25; ctx.fillStyle = "#fff4c4"; ctx.beginPath(); ctx.arc(255, 42, 22, 0, Math.PI*2); ctx.fill();
+    ctx.globalAlpha = 1; ctx.fillStyle = "#fff2b0"; ctx.beginPath(); ctx.arc(255, 42, 14, 0, Math.PI*2); ctx.fill(); ctx.restore();
   }
-  function drawCloud(x, y) {
-    ctx.fillStyle = "#eef4ff";
-    ctx.fillRect(x+4, y+4, 22, 6); ctx.fillRect(x+9, y, 14, 8); ctx.fillRect(x, y+6, 32, 4);
-    ctx.fillStyle = "#c6d4ee"; ctx.fillRect(x, y+9, 32, 2);
-  }
-  const CLOUDS = [{x:40,y:22},{x:160,y:46},{x:280,y:18},{x:400,y:50},{x:500,y:30}];
-  const CLOUD_SPAN = 600;
-  function drawClouds() {
-    for (const c of CLOUDS) {
-      let sx = ((c.x - camera.x*0.15) % CLOUD_SPAN + CLOUD_SPAN) % CLOUD_SPAN - 50;
-      drawCloud(sx, c.y);
-    }
-  }
+  const CLOUDS = [{x:40,y:22},{x:160,y:46},{x:280,y:18},{x:400,y:50},{x:500,y:30}]; const CLOUD_SPAN = 600;
+  function drawCloud(x, y) { ctx.fillStyle = "#eef4ff"; ctx.fillRect(x+4,y+4,22,6); ctx.fillRect(x+9,y,14,8); ctx.fillRect(x,y+6,32,4); ctx.fillStyle = "#c6d4ee"; ctx.fillRect(x,y+9,32,2); }
+  function drawClouds() { for (const c of CLOUDS) { let sx = ((c.x - camera.x*0.15) % CLOUD_SPAN + CLOUD_SPAN) % CLOUD_SPAN - 50; drawCloud(sx, c.y); } }
   function drawHills(factor, baseY, amp, freq, freq2, color, ridge) {
     const off = camera.x * factor;
     for (let x = 0; x < WIDTH; x++) {
-      const wx = x + off;
-      const h = Math.sin(wx*freq)*amp + Math.sin(wx*freq2)*amp*0.4;
-      const y = Math.round(baseY - h);
+      const wx = x + off, h = Math.sin(wx*freq)*amp + Math.sin(wx*freq2)*amp*0.4, y = Math.round(baseY - h);
       ctx.fillStyle = color; ctx.fillRect(x, y, 1, HEIGHT - y);
       if (ridge) { ctx.fillStyle = ridge; ctx.fillRect(x, y, 1, 1); }
     }
   }
+  const CRYSTALS = [{x:60,y:44,c:"#5ad0e0"},{x:180,y:74,c:"#c060e0"},{x:320,y:38,c:"#5ad0e0"},{x:440,y:82,c:"#e0a040"},{x:560,y:52,c:"#c060e0"}];
+  function drawCaveBg() {
+    ctx.fillStyle = caveGrad; ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    for (const cr of CRYSTALS) {
+      const sx = cr.x - camera.x*0.3; if (sx < -20 || sx > WIDTH + 20) continue;
+      ctx.save(); ctx.globalAlpha = 0.22; ctx.fillStyle = cr.c; ctx.beginPath(); ctx.arc(sx, cr.y, 9, 0, Math.PI*2); ctx.fill();
+      ctx.globalAlpha = 1; ctx.beginPath(); ctx.moveTo(sx, cr.y-4); ctx.lineTo(sx+3, cr.y); ctx.lineTo(sx, cr.y+4); ctx.lineTo(sx-3, cr.y); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+  }
 
   function drawTile(col, row, px, py) {
-    ctx.fillStyle = "#6b4a2a"; ctx.fillRect(px, py, TILE, TILE);          // dirt base
-    // texture specks (stable per tile)
-    if ((col + row) % 2 === 0) {
-      ctx.fillStyle = "#523a22"; ctx.fillRect(px+5, py+12, 2, 2); ctx.fillRect(px+13, py+9, 1, 2);
-      ctx.fillStyle = "#7d5a36"; ctx.fillRect(px+9, py+15, 2, 1);
-    } else {
-      ctx.fillStyle = "#523a22"; ctx.fillRect(px+8, py+10, 2, 1); ctx.fillRect(px+3, py+14, 1, 2);
-      ctx.fillStyle = "#7d5a36"; ctx.fillRect(px+14, py+12, 2, 1);
+    if (activeTheme === "cave") {
+      ctx.fillStyle = "#46465e"; ctx.fillRect(px, py, TILE, TILE);
+      if ((col + row) % 2 === 0) { ctx.fillStyle = "#35354e"; ctx.fillRect(px+5,py+12,2,2); ctx.fillRect(px+13,py+9,1,2); ctx.fillStyle = "#5c5c78"; ctx.fillRect(px+9,py+15,2,1); }
+      else { ctx.fillStyle = "#35354e"; ctx.fillRect(px+8,py+10,2,1); ctx.fillRect(px+3,py+14,1,2); ctx.fillStyle = "#5c5c78"; ctx.fillRect(px+14,py+12,2,1); }
+      if (!isSolid(col, row-1)) {
+        ctx.fillStyle = "#6e6e90"; ctx.fillRect(px, py, TILE, 3); ctx.fillStyle = "#8a8ab0"; ctx.fillRect(px, py, TILE, 1);
+        if ((col*3 + row*7) % 5 === 0) { ctx.fillStyle = "#5ad0e0"; ctx.fillRect(px+8, py-2, 2, 2); ctx.fillStyle = "#a0f0ff"; ctx.fillRect(px+8, py-2, 1, 1); }
+      }
+      ctx.fillStyle = "#26263a";
+      if (!isSolid(col-1, row)) ctx.fillRect(px, py, 2, TILE);
+      if (!isSolid(col+1, row)) ctx.fillRect(px+TILE-2, py, 2, TILE);
+      if (!isSolid(col, row+1)) ctx.fillRect(px, py+TILE-2, TILE, 2);
+      return;
     }
-    if (!isSolid(col, row-1)) {                                          // grassy top
+    // grass / dirt
+    ctx.fillStyle = "#6b4a2a"; ctx.fillRect(px, py, TILE, TILE);
+    if ((col + row) % 2 === 0) { ctx.fillStyle = "#523a22"; ctx.fillRect(px+5,py+12,2,2); ctx.fillRect(px+13,py+9,1,2); ctx.fillStyle = "#7d5a36"; ctx.fillRect(px+9,py+15,2,1); }
+    else { ctx.fillStyle = "#523a22"; ctx.fillRect(px+8,py+10,2,1); ctx.fillRect(px+3,py+14,1,2); ctx.fillStyle = "#7d5a36"; ctx.fillRect(px+14,py+12,2,1); }
+    if (!isSolid(col, row-1)) {
       ctx.fillStyle = "#4f8a37"; ctx.fillRect(px, py, TILE, 6);
       ctx.fillStyle = "#6fb84a"; ctx.fillRect(px, py, TILE, 2);
       ctx.fillStyle = "#4f8a37"; ctx.fillRect(px+3, py+6, 2, 2); ctx.fillRect(px+13, py+6, 2, 3);
     }
-    ctx.fillStyle = "#3a2615";                                           // shaded outer edges
+    ctx.fillStyle = "#3a2615";
     if (!isSolid(col-1, row)) ctx.fillRect(px, py, 2, TILE);
     if (!isSolid(col+1, row)) ctx.fillRect(px+TILE-2, py, 2, TILE);
     if (!isSolid(col, row+1)) ctx.fillRect(px, py+TILE-2, TILE, 2);
@@ -435,11 +484,9 @@
   function drawSprite(frame, px, py, facing) {
     for (let row = 0; row < frame.length; row++)
       for (let col = 0; col < frame[row].length; col++) {
-        const ch = frame[row][col];
-        if (ch === ".") continue;
+        const ch = frame[row][col]; if (ch === ".") continue;
         const dc = facing === -1 ? (frame[row].length - 1 - col) : col;
-        ctx.fillStyle = PALETTE[ch];
-        ctx.fillRect(px + dc, py + row, 1, 1);
+        ctx.fillStyle = PALETTE[ch]; ctx.fillRect(px + dc, py + row, 1, 1);
       }
   }
   function drawCoin(sx, sy, f) {
@@ -458,33 +505,39 @@
     ctx.fillStyle = "#201028"; ctx.fillRect(lx+pp, ey+1, 1, 1); ctx.fillRect(rx+pp, ey+1, 1, 1);
     ctx.fillStyle = "#5a1e84"; ctx.fillRect(sx+1, sy+h, 2, 1); ctx.fillRect(sx+w-3, sy+h, 2, 1);
   }
+  function drawPortal(sx, sy, w, h) {
+    const pulse = 0.85 + 0.15 * Math.sin(tick * 0.15);
+    for (let i = 3; i >= 1; i--) {
+      ctx.save(); ctx.globalAlpha = 0.45;
+      ctx.fillStyle = i % 2 ? "#7040c0" : "#40b8e8";
+      const rw = (w*0.5) * (i/3) * pulse, rh = (h*0.5) * (i/3) * pulse;
+      ctx.beginPath(); ctx.ellipse(sx + w/2, sy + h/2, rw, rh, 0, 0, Math.PI*2); ctx.fill(); ctx.restore();
+    }
+    ctx.fillStyle = "#eaf6ff"; ctx.beginPath(); ctx.ellipse(sx + w/2, sy + h/2, w*0.12, h*0.12, 0, 0, Math.PI*2); ctx.fill();
+  }
 
   function draw() {
-    ctx.fillStyle = skyGrad; ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    drawSun();
-    drawClouds();
-    drawHills(0.22, 132, 16, 0.013, 0.031, "#6f8ec0", null);   // far hills
-    drawHills(0.45, 158, 26, 0.020, 0.045, "#3f6e4a", "#5a9a5e"); // near hills
-
+    if (activeTheme === "cave") drawCaveBg();
+    else {
+      ctx.fillStyle = skyGrad; ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      drawSun(); drawClouds();
+      drawHills(0.22, 132, 16, 0.013, 0.031, "#6f8ec0", null);
+      drawHills(0.45, 158, 26, 0.020, 0.045, "#3f6e4a", "#5a9a5e");
+    }
     const camX = Math.round(camera.x);
     const startCol = Math.floor(camX / TILE), endCol = startCol + Math.ceil(WIDTH/TILE) + 1;
-    for (let row = 0; row < MAP.length; row++)
+    for (let row = 0; row < activeMap.length; row++)
       for (let col = startCol; col <= endCol; col++) {
-        if (col < 0 || col >= MAP[row].length || MAP[row][col] !== "#") continue;
+        if (col < 0 || col >= activeMap[row].length || activeMap[row][col] !== "#") continue;
         drawTile(col, row, col*TILE - camX, row*TILE);
       }
-
     const cf = (tick >> 3) % 4;
-    for (const coin of coins) if (!coin.taken) {
-      const bob = Math.round(Math.sin(tick*0.08 + coin.phase) * 1.5);
-      drawCoin(coin.x - camX, coin.y + bob, cf);
-    }
+    for (const coin of coins) if (!coin.taken) { const bob = Math.round(Math.sin(tick*0.08 + coin.phase) * 1.5); drawCoin(coin.x - camX, coin.y + bob, cf); }
     for (const e of enemies) if (e.alive) drawEnemy(Math.round(e.x) - camX, e.y, e.w, e.h, e.vx);
-
+    if (inSecret) drawPortal(SECRET.exit.x - camX, SECRET.exit.y, SECRET.exit.w, SECRET.exit.h);
     const frame = player.walkFrame === 1 ? FRAME_STEP : FRAME_STAND;
     drawSprite(frame, Math.round(player.x) - camX, Math.round(player.y), player.facing);
-
-    scoreEl.textContent = "Coins: " + score + " / " + coins.length;
+    scoreEl.textContent = inSecret ? ("SECRET CAVE   Coins: " + score) : ("Level " + (levelIndex+1) + "   Coins: " + score);
   }
 
   showTitle();
